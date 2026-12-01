@@ -3,11 +3,12 @@
 Regression tests that run the addon outside the game against a stubbed WoW API.
 
 ```sh
-lua5.1 tests/run_tests.lua    # behaviour
-lua5.1 tests/check_toc.lua    # TOC sanity
+lua5.1 tests/run_tests.lua        # behaviour
+lua5.1 tests/check_toc.lua        # TOC sanity
+lua5.1 tests/check_workflows.lua  # workflow scripts and the default-branch guard
 ```
 
-Both exit non-zero on failure. WoW runs Lua 5.1, so the tests do too.
+All three exit non-zero on failure. WoW runs Lua 5.1, so the tests do too.
 
 ## Layout
 
@@ -16,6 +17,7 @@ Both exit non-zero on failure. WoW runs Lua 5.1, so the tests do too.
 | `wow_stub.lua` | Minimal emulation of the WoW API — frames, events, timers, `GameTooltip`, `Minimap`, the `Settings` panel registry, the cursor, the chat `print`, `GetLocale`, and the text each widget shows |
 | `run_tests.lua` | Behavioural test sections |
 | `check_toc.lua` | Static checks on `LootToastMover.toc` |
+| `check_workflows.lua` | Static checks on `.github/workflows/`, and the default-branch guard run against a scratch git repository |
 
 The stub models only what the addon actually touches, and it is **strict**: calling a
 widget method it does not know about raises instead of quietly doing nothing. A permissive
@@ -75,6 +77,8 @@ those never pass through the repository.
 | Slash command survives repeated use | The handler called the removed `IsAddOnLoaded` global and re-registered a minimap icon every time |
 | Addon Compartment entry points | Blizzard looks these up as globals named in the TOC, so a rename that misses one side leaves a dead entry |
 | Anchor position round-trips through SavedVariables | Position must survive a relog |
+| The box's position is the addon's, not the client's layout cache | Dragging with `StartMoving` made the client keep a per-character copy in `layout-local.txt` and restore it at login, over the account-wide position and out of `/ltm reset`'s reach |
+| Hiding the box mid-drag saves where it was left | Escape or Edit Mode closing mid-drag skipped `OnDragStop`, so toasts followed the box but the next login put it back |
 | Reset clears only the anchor position | Reset used to wipe the whole saved table |
 | Upgrading from 4.8.x drops the stale minimap table | The old LibDBIcon sub-table is dead weight once the minimap button is gone |
 | Slash argument parsing | A padded `reset` silently toggled instead, and unknown input gave no feedback |
@@ -82,11 +86,13 @@ those never pass through the repository.
 | Alerts stay on the anchor after Blizzard re-anchors | Blizzard calls `UpdateAnchors` on every alert; the hook has to reapply every time |
 | Anchor box is the toast footprint | The box must be the real 276×96 toast size with no fudge offset, or it does not show where toasts land |
 | Sample toast | `GetItemInfo` returns nil for an uncached item and Blizzard's setup function passes that nil onward, so the alert must wait for the item to load |
+| A sample toast that fails once its item loads is still contained | The item-load callback ran unwrapped after the command returned, so a fault there raised from Blizzard's item loader |
 | Upgrading from 4.9.x keeps toasts where they were | Pins the exact migrated offsets for each anchor point |
 | The upgrade shift is geometrically correct | Proves the same thing from the two layouts rather than from the addon's own formula |
 | The upgrade shift runs exactly once | A migration that re-applies every login would walk the anchor off the screen |
 | Minimap button | 4.9.0 left the Addon Compartment as the only visible sign the addon had loaded, so players could not find it. The button must exist, show by default, and answer both mouse buttons |
 | Minimap button position round-trips | A dragged button must come back where it was put, without resurrecting the LibDBIcon table the 4.8.x cleanup removes |
+| Dragging the minimap button follows the cursor at any minimap scale | The cursor was converted with UIParent's scale, but Edit Mode sizes the minimap on its own, so the button landed in the wrong place on the ring |
 | Minimap button can be hidden and stays hidden | Hiding it is a preference, not a session toggle |
 | Options panel is registered with the game's settings | Nothing appeared under Options → AddOns, so players there concluded the addon had not loaded |
 | Options panel callbacks | Blizzard's canvas layout drives `OnRefresh`/`OnCommit`/`OnDefault`; `OnDefault` backs the panel's Defaults button |
@@ -137,3 +143,17 @@ those never pass through the repository.
 The last one matters because the packager falls back to a changelog generated from raw
 commit messages when it cannot find the file named in `.pkgmeta`, without reporting
 anything. Each of these was confirmed to fail when deliberately broken.
+
+`check_workflows.lua` verifies:
+
+- no `run:` script in any workflow pastes a `${{ }}` expression into the shell. A value
+  pasted there becomes shell code before the shell sees it, so a release note with a
+  backtick, such as `` `/ltm test` ``, ran as a command. Values go through `env:` instead
+- every workflow that runs `tools/upload_translations.sh` runs
+  `tools/require_default_branch.sh` first, since the English upload deletes from CurseForge
+  every phrase it does not send
+- the guard itself, against a scratch repository with a default and a feature branch: a run
+  on the default branch, or a tag on a commit it holds, goes ahead; another branch, a tag on
+  a commit only another branch holds, any other ref, or no default branch name, is stopped
+
+Both rules failed against the 4.16.0 workflows.

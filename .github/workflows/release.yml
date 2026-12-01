@@ -13,6 +13,9 @@ name: Release
 #
 #   2. Push a v* tag by hand, which just packages and publishes that tag.
 #
+# Either way it runs only from the default branch, or a tag on it. See
+# tools/require_default_branch.sh for why.
+#
 # Tick "update_interface" when a new game patch has landed: it pulls the current Interface
 # version of every game the addon supports into the TOC as part of the release, rather than
 # anyone remembering six numbers. Being an expansion behind is what took this addon out of
@@ -70,6 +73,13 @@ jobs:
         with:
           fetch-depth: 0 # full history, so the packager can see tags
 
+      # Before anything is sent anywhere: the English upload below deletes from CurseForge every
+      # phrase it does not send, translations and all, so only the default branch may release.
+      - name: Release only from the default branch
+        run: bash tools/require_default_branch.sh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install -y lua5.1
 
@@ -105,6 +115,8 @@ jobs:
 
       - name: Check what the Interface update changed
         if: inputs.update_interface
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           if git diff --quiet -- LootToastMover.toc; then
             echo "Interface version was already current."
@@ -112,17 +124,23 @@ jobs:
             git --no-pager diff -- LootToastMover.toc
             # A new Interface version has to ship under a new addon version, or there is
             # nothing for players to update to.
-            if [ "${{ inputs.bump }}" = "none" ]; then
+            if [ "$BUMP" = "none" ]; then
               echo "::error::The Interface version changed, so this needs a version bump to reach anyone. Re-run with bump: patch."
               exit 1
             fi
           fi
 
+      # Inputs reach the shell through the environment, never pasted into the script: a note
+      # with a backtick, such as `/ltm test`, would otherwise run as a command, and a quote
+      # would end the string early.
       - name: Apply the version bump
         if: github.event_name != 'push' && inputs.bump != 'none'
         id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          VERSION=$(lua5.1 tools/bump_version.lua "${{ inputs.bump }}" "${{ inputs.notes }}")
+          VERSION=$(lua5.1 tools/bump_version.lua "$BUMP" "$NOTES")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Releasing $VERSION"
 
@@ -137,6 +155,7 @@ jobs:
         run: |
           lua5.1 tests/run_tests.lua
           lua5.1 tests/check_toc.lua
+          lua5.1 tests/check_workflows.lua
 
       # Locales.lua is the source of every phrase. Sending the English to CurseForge's
       # translation tool before each release is how a new string reaches the translators, and
@@ -163,8 +182,9 @@ jobs:
 
       - name: Commit, tag and push
         if: github.event_name != 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version || steps.current.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version || steps.current.outputs.version }}"
           TAG="v$VERSION"
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::$TAG already exists. Pick a different bump."
@@ -177,7 +197,7 @@ jobs:
           if ! git diff --quiet; then
             git add LootToastMover.toc LootToastMover.lua CHANGELOG.md
             git commit -m "Release $VERSION"
-            git push origin "HEAD:${{ github.ref_name }}"
+            git push origin "HEAD:$GITHUB_REF_NAME"
           fi
           git tag -a "$TAG" -m "$VERSION"
           git push origin "$TAG"

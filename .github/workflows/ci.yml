@@ -37,3 +37,8 @@ jobs:
       # so check the basics here: the Interface number, and that every listed file exists.
       - name: Validate TOC
         run: lua5.1 tests/check_toc.lua
+
+      # Workflow scripts never paste inputs into the shell, and nothing reaches CurseForge from
+      # anywhere but the default branch.
+      - name: Check workflows
+        run: lua5.1 tests/check_workflows.lua

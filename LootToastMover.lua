@@ -1,6 +1,6 @@
 
 ----------------------------------------------------------------------------------------------------
--- LootToastMover ▪ v4.16.0 --------------------------------------------------------------------------
+-- LootToastMover ▪ v4.16.1 --------------------------------------------------------------------------
 -- Re-anchors Blizzard's AlertFrame (loot toasts, achievements) to a draggable anchor box.
 ----------------------------------------------------------------------------------------------------
 local ADDON_NAME, ns = ...
@@ -134,6 +134,12 @@ anchor:SetClampedToScreen(true)
 anchor:SetMovable(true)
 anchor:EnableMouse(true)
 anchor:RegisterForDrag("LeftButton")
+-- The client keeps its own copy of where a dragged frame was left, per character, in
+-- layout-local.txt, and puts the frame back there at login. That copy would beat the
+-- account-wide position this addon saves, and /ltm reset would never reach it, so the box
+-- opts out: the client writes nothing for it, and ForgetClientLayout below drops any entry
+-- an older version left behind.
+if anchor.SetDontSavePosition then anchor:SetDontSavePosition(true) end
 -- Toasts render above this in every game -- FULLSCREEN_DIALOG in retail and Forever, DIALOG
 -- in the Classic games -- so a live toast draws on top of this box rather than disappearing
 -- behind it.
@@ -324,6 +330,13 @@ local function SetGrowDown(down)
 end
 
 ------------------------------------------------ Position helpers ----------------------------------
+--- Clear the client's "user placed" flag, which StartMoving sets. A frame without it is left
+--- out of layout-local.txt the next time the client writes that file, so an entry an older
+--- version left there is dropped rather than restored at every login.
+local function ForgetClientLayout()
+    if anchor.SetUserPlaced then anchor:SetUserPlaced(false) end
+end
+
 local function ApplySavedPosition()
     local saved = GetDB()
     anchor:ClearAllPoints()
@@ -333,15 +346,14 @@ local function ApplySavedPosition()
     else
         anchor:SetPoint(DEFAULT_POINT, UIParent, DEFAULT_REL_POINT, DEFAULT_X, DEFAULT_Y)
     end
+    ForgetClientLayout()
     SnapAlert()
 end
 
 local function ResetPosition()
     local saved = GetDB()
     saved.point, saved.relPoint, saved.xOfs, saved.yOfs = nil, nil, nil, nil
-    anchor:ClearAllPoints()
-    anchor:SetPoint(DEFAULT_POINT, UIParent, DEFAULT_REL_POINT, DEFAULT_X, DEFAULT_Y)
-    SnapAlert()
+    ApplySavedPosition()
 end
 
 -- Whether the box is on screen only because Edit Mode put it there.
@@ -384,23 +396,38 @@ local function ShowSampleToast()
     end
     -- C_Item.GetItemInfo returns nil for an item the client has not cached, and
     -- LootWonAlertFrame_SetUp feeds that nil straight into its Azerite and Conduit checks, so
-    -- wait for the item data before firing.
+    -- wait for the item data before firing. The callback runs later, from Blizzard's item
+    -- loader rather than from the click or command that asked for it, so it is wrapped too.
     local item = Item:CreateFromItemID(SAMPLE_ITEM_ID)
-    item:ContinueOnItemLoad(function()
+    item:ContinueOnItemLoad(Protected(function()
         LootAlertSystem:AddAlert(item:GetItemLink(), 1)
-    end)
+    end))
 end
 
 ------------------------------------------------ Drag handling -------------------------------------
-anchor:SetScript("OnDragStart", Guarded(function(self)
-    self:StartMoving()
-end))
-anchor:SetScript("OnDragStop", Guarded(function(self)
+local dragging = false
+
+--- End a drag and save where the box was left.
+local function FinishDrag(self)
+    dragging = false
     self:StopMovingOrSizing()
     local point, _, relPoint, xOfs, yOfs = self:GetPoint()
     local saved = GetDB()
     saved.point, saved.relPoint, saved.xOfs, saved.yOfs = point, relPoint, xOfs, yOfs
+    ForgetClientLayout()
     SnapAlert()
+end
+
+anchor:SetScript("OnDragStart", Guarded(function(self)
+    dragging = true
+    self:StartMoving()
+end))
+anchor:SetScript("OnDragStop", Guarded(FinishDrag))
+-- A box hidden mid-drag (Escape, or Edit Mode closing) never hears the button come up, so
+-- OnDragStop does not fire. Toasts already follow the box to where it was left, so that is
+-- where it is saved, rather than snapping back at the next login.
+anchor:SetScript("OnHide", Guarded(function(self)
+    if dragging then FinishDrag(self) end
 end))
 
 ------------------------------------------------ Shared tooltip text --------------------------------
@@ -607,8 +634,11 @@ local function PlaceMinimapButton(angle)
 end
 
 --- Follow the cursor while dragging, converting its position into an angle on the minimap.
+--- The cursor is in screen pixels and the centre in the minimap's own coordinates, so the
+--- conversion uses the minimap's scale: Edit Mode can size the minimap independently of
+--- the rest of the UI.
 local function DragMinimapButton()
-    local scale = UIParent:GetEffectiveScale()
+    local scale = Minimap:GetEffectiveScale()
     local cx, cy = GetCursorPosition()
     local mx, my = Minimap:GetCenter()
     if not (mx and my and scale and scale > 0) then return end
@@ -756,9 +786,12 @@ loader:SetScript("OnEvent", Protected(function(self, event, addonName)
         ApplyMinimapButtonState()
         if refreshOptions then refreshOptions() end
     elseif event == "PLAYER_LOGIN" then
+        self:UnregisterEvent(event)
         -- Every addon has loaded by now, so a broker display's copy of LibDataBroker is in
         -- place if there is one. One attempt, no retry ticker.
         RegisterBroker()
-        self:UnregisterEvent(event)
+        -- The client restores layout-local.txt after ADDON_LOADED, so an entry an older
+        -- version left there may have moved the box since. The saved position wins.
+        ApplySavedPosition()
     end
 end))

@@ -54,9 +54,12 @@ files["tests/"] = {
     std = "lua51",
     -- Settings is writable here so a test can break OpenToCategory on purpose and prove the
     -- addon survives Blizzard changing it.
-    -- The other three are writable for the same reason: a test breaks one method on purpose
-    -- to prove an error inside the addon is contained.
-    globals = { "_G", "Settings", "AlertFrame", "GameTooltip", "LootAlertSystem" },
+    -- AlertFrame, GameTooltip and LootAlertSystem are writable for the same reason: a test
+    -- breaks one method on purpose to prove an error inside the addon is contained.
+    -- UIParent and Minimap are writable so a test can scale them apart, as Edit Mode does.
+    globals = {
+        "_G", "Settings", "AlertFrame", "GameTooltip", "LootAlertSystem", "UIParent", "Minimap",
+    },
     read_globals = {
         "AddAlertAnchorFrame", "AddAlertQueue", "ERRORS", "EventRegistry", "PressEscape",
         "LootToastMoverOptionsPanel",
@@ -64,7 +67,7 @@ files["tests/"] = {
         "GetCursorPosition", "Item", "LibStub", "LootToastMoverDB",
         "LootToastMover_OnCompartmentClick", "LootToastMover_OnCompartmentEnter",
         "LootToastMover_OnCompartmentLeave", "InstallBrokerLibs", "LootToastMoverMinimapButton",
-        "Minimap", "MoveCursorTo", "PENDING_ITEM_LOADS", "SlashCmdList", "TickAll",
-        "UIParent", "UnboundedTickers", "hooksecurefunc", "strtrim",
+        "MoveCursorTo", "PENDING_ITEM_LOADS", "SlashCmdList", "TickAll",
+        "UnboundedTickers", "hooksecurefunc", "strtrim",
     },
 }

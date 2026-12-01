@@ -105,17 +105,30 @@ function Frame:SetWidth(w) self._w = w end
 function Frame:GetSize() return self._w or 0, self._h or 0 end
 function Frame:GetWidth() return self._w or 0 end
 function Frame:GetHeight() return self._h or 0 end
-function Frame:SetShown(s) self._shown = s and true or false end
 function Frame:IsShown() return self._shown and true or false end
 function Frame:Show() self._shown = true end
-function Frame:Hide() self._shown = false end
+-- Hiding a shown frame runs its OnHide script, as the client does.
+function Frame:Hide()
+    local wasShown = self._shown
+    self._shown = false
+    local onHide = self._scripts and self._scripts.OnHide
+    if wasShown and onHide then onHide(self) end
+end
+function Frame:SetShown(s)
+    if s then self:Show() else self:Hide() end
+end
 function Frame:SetScript(k, fn) self._scripts = self._scripts or {}; self._scripts[k] = fn end
 function Frame:GetScript(k) return self._scripts and self._scripts[k] end
 function Frame:RegisterEvent(e) self._events = self._events or {}; self._events[e] = true end
 function Frame:UnregisterEvent(e) if self._events then self._events[e] = nil end end
 function Frame:IsEventRegistered(e) return (self._events and self._events[e]) and true or false end
-function Frame:StartMoving() self._moving = true end
+-- Moving a frame by hand marks it "user placed", and the client then saves its position in
+-- the character's layout-local.txt and restores it at login, unless told not to.
+function Frame:StartMoving() self._moving = true; self._userPlaced = true end
 function Frame:StopMovingOrSizing() self._moving = false end
+function Frame:SetUserPlaced(v) self._userPlaced = v and true or false end
+function Frame:IsUserPlaced() return self._userPlaced and true or false end
+function Frame:SetDontSavePosition(v) self._dontSavePosition = v and true or false end
 function Frame:SetChecked(v) self._checked = v and true or false end
 function Frame:GetChecked() return self._checked and true or false end
 function Frame:GetFrameLevel() return self._level or 0 end
@@ -203,9 +216,10 @@ function M.reset()
     -- Cursor position in screen (pre-scale) coordinates, as GetCursorPosition reports it.
     _G.CURSOR_X, _G.CURSOR_Y = 0, 0
     _G.GetCursorPosition = function() return _G.CURSOR_X, _G.CURSOR_Y end
-    --- Put the cursor at a UI-space position, converting for UIParent's scale.
-    _G.MoveCursorTo = function(x, y)
-        local scale = UIParent:GetEffectiveScale()
+    --- Put the cursor at a position in `frame`'s coordinates (UIParent's if not given),
+    --- converting for that frame's effective scale.
+    _G.MoveCursorTo = function(x, y, frame)
+        local scale = (frame or UIParent):GetEffectiveScale()
         _G.CURSOR_X, _G.CURSOR_Y = x * scale, y * scale
     end
 
