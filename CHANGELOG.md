@@ -3,6 +3,25 @@
 Notable changes to LootToastMover. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.16.1] - 2026-12-01
+
+### Fixed
+
+- **The anchor box is in the same place on every character again.** The game was also
+  remembering where the box was dragged, separately for each character, and that copy could
+  win over the addon's account-wide position at login. `/ltm reset` never reached it either.
+  The game no longer keeps one, and any it already had is cleared at the next login.
+- Hiding the anchor box while dragging it, with Escape or by closing Edit Mode, now saves
+  where it was left. Toasts already went there, but the next login put the box back.
+- Dragging the minimap button follows the cursor when the minimap has been resized in Edit
+  Mode, instead of jumping to the wrong place on the ring.
+- An error while showing the sample toast from `/ltm test` is caught and mentioned in chat,
+  like any other, instead of raising a Lua error after the command had finished.
+- A release note with backticks or quotes is written to the changelog as it is, instead of
+  being run as part of the release script.
+- Releases and translation uploads run only from the default branch. Uploading the English
+  from any other branch could delete phrases, and their translations, from CurseForge.
+
 ## [4.16.0] - 2026-11-19
 
 ### Added

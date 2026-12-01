@@ -202,6 +202,10 @@ imports. Both scripts need the `CF_API_KEY` secret the release already uses.
 button's placement under `minimapButton`, `growDown` for the stacking direction, and a
 `schema` number used for upgrades. `/ltm reset` clears the position keys.
 
+The game keeps its own per-character copy of where a dragged frame was left, in
+`layout-local.txt`. The anchor box opts out of it, and clears any entry an older version left
+there, so the account-wide position above is the only one.
+
 The table is checked once, when the addon loads. A position the game could not use (an
 anchor point that is not one, an offset that is not a number) is dropped and the box goes
 back to its default, rather than raising an error at every login.
@@ -241,6 +245,7 @@ Checks, all of which CI runs on every push:
 luacheck .                    # lint
 lua5.1 tests/run_tests.lua    # regression tests against a stubbed WoW API
 lua5.1 tests/check_toc.lua    # TOC and packaging sanity (see below)
+lua5.1 tests/check_workflows.lua  # workflow scripts, and the default-branch guard
 ```
 
 One more runs weekly instead, because it depends on Blizzard and not on this repository:
@@ -270,7 +275,7 @@ the stub works and what each test guards against.
 Publishing is **manual**. Nothing fires on a schedule — the addon has real users, and an
 unattended upload is not something that should happen while nobody is watching.
 
-Run the **Release** workflow from the Actions tab and pick a bump:
+Run the **Release** workflow from the Actions tab, on the default branch, and pick a bump:
 
 | Bump | Effect |
 | --- | --- |
@@ -286,7 +291,17 @@ packages the addon with CurseForge's translations in it and tests that package (
 (project `1262382`) and GitHub releases. The optional **notes** input becomes the changelog
 line. Nothing ships if any test fails, and it refuses to reuse an existing tag.
 
-Pushing a `v*` tag by hand also works and just packages that tag.
+Pushing a `v*` tag by hand also works and just packages that tag, as long as the tag is on
+the default branch.
+
+Both ways in, and the **Translations** workflow, stop before sending anything unless they are
+running from the default branch (`tools/require_default_branch.sh`). The English upload
+deletes from CurseForge every phrase it does not send, translations included, so a run from
+a feature branch that renamed or dropped a string would take translators' work with it.
+
+Workflow inputs reach their scripts through `env:` and never by `${{ }}` pasted into a `run:`
+block, where a note containing a backtick would run as a command. `tests/check_workflows.lua`
+fails CI if either rule is broken.
 
 ### When a game patch lands
 

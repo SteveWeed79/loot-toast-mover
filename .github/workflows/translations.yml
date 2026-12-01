@@ -34,12 +34,20 @@ jobs:
         with:
           fetch-depth: 0 # full history, as the packager expects
 
+      # Sending the English deletes from CurseForge every phrase it does not send, translations
+      # and all, so only the default branch may upload. See tools/require_default_branch.sh.
+      - name: Upload only from the default branch
+        run: bash tools/require_default_branch.sh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install -y lua5.1
 
       - name: Upload
-        run: bash tools/upload_translations.sh "${{ inputs.upload }}"
+        run: bash tools/upload_translations.sh "$UPLOAD"
         env:
+          UPLOAD: ${{ inputs.upload }}
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
 
       # The check every release makes, without publishing anything: package the addon with

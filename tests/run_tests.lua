@@ -61,6 +61,8 @@ local loadedNamespace
 -- @param opts.broker install LibStub + LibDataBroker first, as a broker display would
 -- @param opts.compartment give the client an Addon Compartment, as retail and Forever have
 -- @param opts.before runs after the stub is reset and before the addon's files load
+-- @param opts.beforeLogin runs between ADDON_LOADED and PLAYER_LOGIN, where the client
+--   restores the positions it keeps in layout-local.txt
 -- @param opts.locale the client language GetLocale reports, "enUS" if not given
 -- @param opts.wrapStrings replaces the string table once Locales.lua has built it
 -- @return the anchor frame, or nil plus the error that stopped the load
@@ -87,6 +89,7 @@ local function loadAddon(opts)
     end
 
     FireEvent("ADDON_LOADED", "LootToastMover")
+    if opts.beforeLogin then opts.beforeLogin() end
     FireEvent("PLAYER_LOGIN")
     TickAll(3)
     _G.CHAT = {}
@@ -180,6 +183,75 @@ test("Anchor position round-trips through SavedVariables", function()
     local p, _, rp, x, y = anchor2:GetPoint()
     check(p == "CENTER" and rp == "CENTER" and x == 123 and y == -45,
           "saved position is restored on the next login")
+end)
+
+------------------------------------------------------------------------------------------
+-- Regression: dragging the box with StartMoving made the client save its position per
+-- character in layout-local.txt and restore it at login, over the account-wide position.
+-- Moving it on a second character, or /ltm reset, then never reached the first one.
+test("The box's position is the addon's, not the client's layout cache", function()
+    local anchor = mustLoad()
+    check(anchor._dontSavePosition == true, "the client is told not to save the box's position")
+
+    anchor:GetScript("OnDragStart")(anchor)
+    moveTo(anchor, 123, -45)
+    anchor:GetScript("OnDragStop")(anchor)
+    check(not anchor:IsUserPlaced(), "a drag does not leave the box marked user-placed")
+
+    -- An older version's layout-local.txt entry, restored by the client after ADDON_LOADED.
+    local saved = { point = "CENTER", relPoint = "CENTER", xOfs = 123, yOfs = -45, schema = 2 }
+    anchor = mustLoad({ savedVars = saved, beforeLogin = function()
+        local box = _G.LootToastMoverAnchor
+        box:ClearAllPoints()
+        box:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 5, -5)
+        box:SetUserPlaced(true)
+    end })
+    local p, _, rp, x, y = anchor:GetPoint()
+    check(p == "CENTER" and rp == "CENTER" and x == 123 and y == -45,
+          "the saved position wins over the client's copy")
+    check(anchor:GetNumPoints() == 1, "and is the box's only point")
+    check(not anchor:IsUserPlaced(), "the stale entry is dropped, so it is not written back")
+    local _, rel = AlertFrame:GetPoint()
+    check(rel == anchor, "toasts follow the box to the saved position")
+
+    anchor:SetUserPlaced(true)
+    SlashCmdList.LOOTTOASTPOS("reset")
+    check(anchor:GetPoint() == "TOP" and not anchor:IsUserPlaced(), "reset reaches the client's copy too")
+end)
+
+------------------------------------------------------------------------------------------
+-- Regression: a box hidden mid-drag never got OnDragStop, so toasts followed it to where it
+-- was left but that position was not saved, and the next login put it back.
+test("Hiding the box mid-drag saves where it was left", function()
+    local anchor = mustLoad()
+    SlashCmdList.LOOTTOASTPOS("")
+    anchor:GetScript("OnDragStart")(anchor)
+    moveTo(anchor, 50, 60)
+    PressEscape()
+    check(not anchor:IsShown(), "Escape hides the box mid-drag")
+    check(not anchor._moving, "the drag is ended")
+    check(LootToastMoverDB.point == "CENTER" and LootToastMoverDB.xOfs == 50
+              and LootToastMoverDB.yOfs == 60, "the position it was left at is saved")
+    local _, rel = AlertFrame:GetPoint()
+    check(rel == anchor, "toasts stay on the box")
+
+    EventRegistry:TriggerEvent("EditMode.Enter")
+    anchor:GetScript("OnDragStart")(anchor)
+    moveTo(anchor, -70, 80)
+    EventRegistry:TriggerEvent("EditMode.Exit")
+    check(not anchor:IsShown() and LootToastMoverDB.xOfs == -70 and LootToastMoverDB.yOfs == 80,
+          "and the same when Edit Mode closes mid-drag")
+
+    -- The drag already ended, so the button coming up late changes nothing.
+    anchor:GetScript("OnDragStop")(anchor)
+    check(LootToastMoverDB.xOfs == -70 and LootToastMoverDB.yOfs == 80, "a late OnDragStop is harmless")
+
+    -- Hiding a box nobody is dragging saves nothing.
+    anchor = mustLoad()
+    SlashCmdList.LOOTTOASTPOS("")
+    moveTo(anchor, 5, 5)
+    SlashCmdList.LOOTTOASTPOS("")
+    check(LootToastMoverDB.point == nil, "an ordinary hide writes no position")
 end)
 
 ------------------------------------------------------------------------------------------
@@ -278,6 +350,19 @@ test("Sample toast", function()
 
     -- The sample toast must not disturb the saved position.
     check(LootToastMoverDB.point == nil, "firing a sample toast does not write a position")
+end)
+
+-- Regression: the item-load callback ran unwrapped, after the slash command had returned,
+-- so a fault in it raised a Lua error from Blizzard's item loader.
+test("A sample toast that fails once its item loads is still contained", function()
+    mustLoad()
+    LootAlertSystem.AddAlert = function() error("alert exploded") end
+    check(pcall(SlashCmdList.LOOTTOASTPOS, "test"), "the command returns")
+    check(#ERRORS == 0, "nothing has failed before the item loads")
+    check(pcall(FlushItemLoads), "the item-load callback does not raise into Blizzard's code")
+    check(#ERRORS == 1 and ERRORS[1]:find("alert exploded", 1, true) ~= nil,
+          "the error reaches the error handler")
+    check(#CHAT == 1 and CHAT[1]:find("alert exploded", 1, true) ~= nil, "chat hears about it once")
 end)
 
 ------------------------------------------------------------------------------------------
@@ -402,6 +487,28 @@ test("Minimap button position round-trips", function()
     check(math.abs(LootToastMoverDB.minimapButton.angle - 90) < 0.001,
           "the dragged angle survives the next login")
     check(LootToastMoverDB.minimap == nil, "the stale LibDBIcon table is still not recreated")
+end)
+
+-- Regression: the cursor was converted with UIParent's scale, but the minimap's centre is in
+-- the minimap's own coordinates, and Edit Mode sizes the minimap on its own. Any minimap not
+-- at the UI's scale sent the button to the wrong place on the ring.
+test("Dragging the minimap button follows the cursor at any minimap scale", function()
+    for _, scales in ipairs({ { 1, 1.5 }, { 0.8, 1.2 }, { 1.2, 0.7 } }) do
+        mustLoad()
+        UIParent._scale, Minimap._scale = scales[1], scales[2]
+        local button = _G.LootToastMoverMinimapButton
+        button:GetScript("OnDragStart")(button)
+        local cx, cy = Minimap:GetCenter()
+        for _, target in ipairs({ { 0, 100, 90 }, { -100, 0, 180 }, { 100, -100, -45 } }) do
+            MoveCursorTo(cx + target[1], cy + target[2], Minimap)
+            button:GetScript("OnUpdate")(button)
+            local angle = LootToastMoverDB.minimapButton.angle
+            check(math.abs(angle - target[3]) < 0.001,
+                  ("UI scale %.1f, minimap scale %.1f: cursor at %d degrees gives %d (got %s)")
+                      :format(scales[1], scales[2], target[3], target[3], tostring(angle)))
+        end
+        button:GetScript("OnDragStop")(button)
+    end
 end)
 
 ------------------------------------------------------------------------------------------
